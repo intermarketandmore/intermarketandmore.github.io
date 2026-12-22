@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Genera il sito statico di IntermarketAndMore.
 
-Legge il feed RSS del blog su FinanzaOnline e il feed del canale YouTube,
+Legge i feed RSS del blog su FinanzaOnline e di Substack e il feed del canale YouTube,
 aggiorna l'archivio in data/ e riscrive index.html e focus-mercati/index.html.
 Solo libreria standard. Uso: python3 scripts/build.py [--offline] [--pages N]
 """
@@ -22,6 +22,8 @@ ROME = ZoneInfo("Europe/Rome")
 
 BLOG = "https://intermarketandmore.finanzaonline.com"
 BLOG_FEED = BLOG + "/feed"
+SUBSTACK = "https://intermarketblog.substack.com"
+SUBSTACK_FEED = SUBSTACK + "/feed"
 YT_CHANNEL_ID = "UCq0thuUiEHu7AS1v5MlivAw"  # @Intermarketandmore
 YT_FEED = "https://www.youtube.com/feeds/videos.xml?channel_id=" + YT_CHANNEL_ID
 YT_CHANNEL = "https://www.youtube.com/@Intermarketandmore"
@@ -34,7 +36,7 @@ UA = "Mozilla/5.0 (compatible; IntermarketAndMore-site-builder/1.0)"
 
 MONTHS = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
           "agosto", "settembre", "ottobre", "novembre", "dicembre"]
-CATS = [("all", "Tutte"), ("mercati", "Analisi mercati"), ("trends", "TRENDS"), ("tecnica", "Analisi tecnica")]
+CATS = [("all", "Tutte"), ("mercati", "Analisi mercati"), ("trends", "TRENDS"), ("tecnica", "Analisi tecnica"), ("substack", "Substack")]
 CAT_LABEL = dict(CATS)
 
 e = html.escape
@@ -68,7 +70,7 @@ def classify(categories):
     return "mercati"
 
 
-def parse_blog(xml_bytes):
+def parse_blog(xml_bytes, cat=None):
     root = ET.fromstring(xml_bytes)
     out = []
     for it in root.iter("item"):
@@ -85,7 +87,7 @@ def parse_blog(xml_bytes):
             "link": link,
             "title": html.unescape((it.findtext("title") or "").strip()),
             "date": when.isoformat(),
-            "cat": classify(cats),
+            "cat": cat or classify(cats),
             "excerpt": clean_text(it.findtext("description")),
         })
     return out
@@ -140,6 +142,15 @@ def update(pages):
             break
         got_blog += batch
     posts = merge(posts, got_blog, "link")
+    # Substack: un errore qui non deve fermare l'aggiornamento del blog
+    got_sub = []
+    try:
+        got_sub = parse_blog(fetch(SUBSTACK_FEED), "substack")
+    except Exception as ex:
+        print(f"substack feed: {ex}", file=sys.stderr)
+    # Se lo stesso articolo esce anche sul blog, resta la versione del blog
+    titles = {p["title"].strip().lower() for p in posts if p["cat"] != "substack"}
+    posts = merge(posts, [p for p in got_sub if p["title"].strip().lower() not in titles], "link")
     try:
         videos = merge(videos, parse_youtube(fetch(YT_FEED)), "id")
     except Exception as ex:
@@ -148,7 +159,7 @@ def update(pages):
     videos.sort(key=lambda v: v.get("published") or "", reverse=True)
     save("posts.json", posts)
     save("videos.json", videos)
-    print(f"blog: {len(got_blog)} letti, {len(posts)} in archivio; video: {len(videos)} in archivio")
+    print(f"blog: {len(got_blog)} letti; substack: {len(got_sub)} letti; {len(posts)} in archivio; video: {len(videos)} in archivio")
     return posts, videos
 
 
@@ -250,7 +261,7 @@ def footer(base):
 <img src="{base}assets/logo.png" alt="IntermarketAndMore" width="195" height="40">
 <p>I contenuti di questo sito hanno finalità esclusivamente informative e non costituiscono consulenza finanziaria, raccomandazione personalizzata né sollecitazione all’investimento. Le opinioni espresse sono personali. I video Focus Mercati sono realizzati con strumenti di intelligenza artificiale.</p>
 <p>Questo sito non usa cookie né strumenti di tracciamento. I video di YouTube si caricano solo quando li avvii, dal dominio youtube-nocookie.com.</p>
-<p class="mono">© {year} IntermarketAndMore · <a href="{BLOG}">Blog</a> · <a href="{YT_CHANNEL}">YouTube</a> · <a href="{LINKEDIN}">LinkedIn</a> · <a href="{X_URL}">X</a> · <a href="{INSTAGRAM}">Instagram</a></p>
+<p class="mono">© {year} IntermarketAndMore · <a href="{BLOG}">Blog</a> · <a href="{SUBSTACK}">Substack</a> · <a href="{YT_CHANNEL}">YouTube</a> · <a href="{LINKEDIN}">LinkedIn</a> · <a href="{X_URL}">X</a> · <a href="{INSTAGRAM}">Instagram</a></p>
 </div></footer>
 <script src="{base}assets/site.js?v={asset_version('site.js')}" defer></script>
 </body>
@@ -302,11 +313,11 @@ def render_home(posts, videos):
 </div></section>
 
 <section class="block" aria-labelledby="blog-title" style="padding-top:0"><div class="wrap">
-<div class="block-head top-rule"><div><p class="kicker">Dal blog</p><h2 id="blog-title">Le ultime analisi</h2></div>
-<a class="more" href="{BLOG}">Vai al blog ↗</a></div>
+<div class="block-head top-rule"><div><p class="kicker">Dal blog e da Substack</p><h2 id="blog-title">Le ultime analisi</h2></div>
+<span><a class="more" href="{BLOG}">Vai al blog ↗</a> &nbsp; <a class="more" href="{SUBSTACK}">Vai a Substack ↗</a></span></div>
 <div class="filters" role="group" aria-label="Filtra per rubrica">{filters}</div>
 <div class="posts" id="posts">{rows}</div>
-<div class="posts-foot"><span>Aggiornato automaticamente dal blog su FinanzaOnline.</span>
+<div class="posts-foot"><span>Aggiornato automaticamente dal blog su FinanzaOnline e da Substack.</span>
 <button class="btn btn-ghost" type="button" id="more-posts">Carica altre analisi</button></div>
 </div></section>
 
@@ -332,7 +343,7 @@ def render_home(posts, videos):
 <p class="kicker">Chi sono</p>
 <h2 id="chi-title">Danilo Riboldi</h2>
 <p>Da oltre vent’anni curo IntermarketAndMore, piattaforma indipendente di analisi macro e finanziaria. Ideatore del Metodo Fusion e autore de “La Danza dei Mercati”.</p>
-<div class="links"><a href="{YT_CHANNEL}">YouTube ↗</a><a href="{LINKEDIN}">LinkedIn ↗</a><a href="{X_URL}">X ↗</a><a href="{INSTAGRAM}">Instagram ↗</a><a href="{BLOG}">Blog ↗</a></div>
+<div class="links"><a href="{YT_CHANNEL}">YouTube ↗</a><a href="{LINKEDIN}">LinkedIn ↗</a><a href="{X_URL}">X ↗</a><a href="{INSTAGRAM}">Instagram ↗</a><a href="{BLOG}">Blog ↗</a><a href="{SUBSTACK}">Substack ↗</a></div>
 </div>
 </div></section>
 </main>
