@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Genera il sito statico di IntermarketAndMore.
 
-Legge i feed RSS del blog su FinanzaOnline e di Substack e il feed del canale YouTube,
+Legge il feed RSS del blog su FinanzaOnline, i post di Substack in data/substack.json e il feed YouTube,
 aggiorna l'archivio in data/ e riscrive index.html e focus-mercati/index.html.
 Solo libreria standard. Uso: python3 scripts/build.py [--offline] [--pages N]
 """
@@ -23,7 +23,6 @@ ROME = ZoneInfo("Europe/Rome")
 BLOG = "https://intermarketandmore.finanzaonline.com"
 BLOG_FEED = BLOG + "/feed"
 SUBSTACK = "https://intermarketblog.substack.com"
-SUBSTACK_FEED = SUBSTACK + "/feed"
 YT_CHANNEL_ID = "UCq0thuUiEHu7AS1v5MlivAw"  # @Intermarketandmore
 YT_FEED = "https://www.youtube.com/feeds/videos.xml?channel_id=" + YT_CHANNEL_ID
 YT_CHANNEL = "https://www.youtube.com/@Intermarketandmore"
@@ -70,7 +69,7 @@ def classify(categories):
     return "mercati"
 
 
-def parse_blog(xml_bytes, cat=None):
+def parse_blog(xml_bytes):
     root = ET.fromstring(xml_bytes)
     out = []
     for it in root.iter("item"):
@@ -87,7 +86,7 @@ def parse_blog(xml_bytes, cat=None):
             "link": link,
             "title": html.unescape((it.findtext("title") or "").strip()),
             "date": when.isoformat(),
-            "cat": cat or classify(cats),
+            "cat": classify(cats),
             "excerpt": clean_text(it.findtext("description")),
         })
     return out
@@ -142,12 +141,8 @@ def update(pages):
             break
         got_blog += batch
     posts = merge(posts, got_blog, "link")
-    # Substack: un errore qui non deve fermare l'aggiornamento del blog
-    got_sub = []
-    try:
-        got_sub = parse_blog(fetch(SUBSTACK_FEED), "substack")
-    except Exception as ex:
-        print(f"substack feed: {ex}", file=sys.stderr)
+    # Substack rifiuta le letture da GitHub (errore 403): i post si aggiungono a data/substack.json
+    got_sub = load("substack.json")
     # Se lo stesso articolo esce anche sul blog, resta la versione del blog
     titles = {p["title"].strip().lower() for p in posts if p["cat"] != "substack"}
     posts = merge(posts, [p for p in got_sub if p["title"].strip().lower() not in titles], "link")
@@ -159,7 +154,7 @@ def update(pages):
     videos.sort(key=lambda v: v.get("published") or "", reverse=True)
     save("posts.json", posts)
     save("videos.json", videos)
-    print(f"blog: {len(got_blog)} letti; substack: {len(got_sub)} letti; {len(posts)} in archivio; video: {len(videos)} in archivio")
+    print(f"blog: {len(got_blog)} letti; substack: {len(got_sub)} in elenco; {len(posts)} in archivio; video: {len(videos)} in archivio")
     return posts, videos
 
 
@@ -317,7 +312,7 @@ def render_home(posts, videos):
 <span><a class="more" href="{BLOG}">Vai al blog ↗</a> &nbsp; <a class="more" href="{SUBSTACK}">Vai a Substack ↗</a></span></div>
 <div class="filters" role="group" aria-label="Filtra per rubrica">{filters}</div>
 <div class="posts" id="posts">{rows}</div>
-<div class="posts-foot"><span>Aggiornato automaticamente dal blog su FinanzaOnline e da Substack.</span>
+<div class="posts-foot"><span>Aggiornato automaticamente dal blog su FinanzaOnline. I post di Substack vengono aggiunti a parte.</span>
 <button class="btn btn-ghost" type="button" id="more-posts">Carica altre analisi</button></div>
 </div></section>
 
